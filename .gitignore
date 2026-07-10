@@ -1,0 +1,40 @@
+# Python cache and build output
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Local databases and scraper output
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+*.jsonl
+
+# Browser and Selenium runtime artifacts
+.undetected_chromedriver/
+chromedriver*
+debug.log
+
+# Test and tooling caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
