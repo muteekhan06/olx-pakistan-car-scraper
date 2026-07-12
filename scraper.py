@@ -11,6 +11,7 @@ from database import CarListing
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 import re
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 class OLXScraper:
     def __init__(self, db_session: Session):
@@ -27,55 +28,98 @@ class OLXScraper:
     def random_delay(self):
         time.sleep(random.uniform(config.MIN_DELAY, config.MAX_DELAY))
 
-    def get_listing_urls(self, max_pages=None):
-        self.driver.get(config.BASE_URL)
-        self.random_delay()
-        
+    def _collect_listing_urls_from_html(self, html):
+        soup = BeautifulSoup(html, 'html.parser')
         urls = set()
-        page = 1
-        
+
+        for listing in soup.find_all('li', {'aria-label': 'Listing'}):
+            a_tag = listing.find('a')
+            if a_tag and 'href' in a_tag.attrs:
+                href = a_tag['href']
+                url = href if href.startswith('http') else "https://www.olx.com.pk" + href
+                if '/item/' in url:
+                    urls.add(url)
+
+        return urls
+
+    def _dismiss_popups(self):
+        for button_text in ("Don't Allow", "Not now", "Maybe later"):
+            try:
+                button = self.driver.find_element(
+                    By.XPATH,
+                    f"//button[normalize-space()={json.dumps(button_text)}]"
+                )
+                if button.is_displayed() and button.is_enabled():
+                    button.click()
+                    time.sleep(0.5)
+            except Exception:
+                pass
+
+    def _url_with_page(self, base_url, page_number):
+        parsed = urlparse(base_url)
+        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        query['page'] = str(page_number)
+        return urlunparse(parsed._replace(query=urlencode(query)))
+
+    def _extract_page_count(self, html):
+        page_count_match = re.search(r'"page_count"\s*:\s*(\d+)', html)
+        if page_count_match:
+            return int(page_count_match.group(1))
+        return None
+
+    def get_listing_urls(self, max_pages=None):
+        urls = set()
+        page_index = 0
+        total_pages = None
+        empty_or_duplicate_pages = 0
+
         while True:
-            if max_pages and page > max_pages:
+            if max_pages and page_index >= max_pages:
                 break
-                
-            print(f"Scraping list page {page}...")
-            
+
+            if total_pages is not None and page_index >= total_pages:
+                break
+
+            page_url = config.BASE_URL if page_index == 0 else self._url_with_page(config.BASE_URL, page_index)
+            print(f"Collecting listing page {page_index + 1}{f'/{total_pages}' if total_pages else ''}: {page_url}")
+
+            self.driver.get(page_url)
+            self.random_delay()
+            self._dismiss_popups()
+
             try:
                 self.wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "li[aria-label='Listing']")))
             except:
-                print("No listings found or timeout.")
+                print("No listings found or timeout on this page.")
+                empty_or_duplicate_pages += 1
+                if empty_or_duplicate_pages >= 3 or total_pages is None:
+                    break
+                page_index += 1
+                continue
+
+            html = self.driver.page_source
+            if total_pages is None:
+                total_pages = self._extract_page_count(html)
+                if total_pages:
+                    print(f"OLX reports {total_pages} listing pages.")
+
+            before_count = len(urls)
+            page_urls = self._collect_listing_urls_from_html(html)
+            urls.update(page_urls)
+
+            new_count = len(urls) - before_count
+            print(f"Found {len(page_urls)} URLs on this page, {new_count} new, {len(urls)} total unique URLs so far.")
+
+            if not page_urls or new_count == 0:
+                empty_or_duplicate_pages += 1
+            else:
+                empty_or_duplicate_pages = 0
+
+            if total_pages is None and empty_or_duplicate_pages >= 3:
+                print("Reached end of listings: multiple pages returned no new listing URLs.")
                 break
 
-            soup = BeautifulSoup(self.driver.page_source, 'html.parser')
-            listings = soup.find_all('li', {'aria-label': 'Listing'})
-            
-            for listing in listings:
-                a_tag = listing.find('a')
-                if a_tag and 'href' in a_tag.attrs:
-                    url = "https://www.olx.com.pk" + a_tag['href']
-                    if '/item/' in url:
-                        urls.add(url)
-            
-            print(f"Found {len(urls)} distinct listing URLs so far.")
-            
-            try:
-                load_more_btn = self.driver.find_element(By.XPATH, "//button[contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'load more')]")
-                self.driver.execute_script("arguments[0].scrollIntoView();", load_more_btn)
-                self.random_delay()
-                load_more_btn.click()
-                self.random_delay()
-                page += 1
-            except Exception as e:
-                try:
-                    next_btn = self.driver.find_element(By.CSS_SELECTOR, "div[title='Next'] > button")
-                    self.driver.execute_script("arguments[0].scrollIntoView();", next_btn)
-                    self.random_delay()
-                    next_btn.click()
-                    self.random_delay()
-                    page += 1
-                except:
-                    print("Reached end of pagination.")
-                    break
+            page_index += 1
         
         return list(urls)
 

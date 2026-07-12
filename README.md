@@ -99,6 +99,8 @@ Run the full scraper:
 python main.py
 ```
 
+Full mode reads OLX's reported listing page count and visits each paginated URL, for example `?page=1`, `?page=2`, and so on. This can take a long time because every listing detail page is opened and parsed.
+
 The default database is `olx_cars.db`, which is generated locally and ignored by Git.
 
 ## Database Schema
